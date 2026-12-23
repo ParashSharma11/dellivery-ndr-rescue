@@ -1,0 +1,67 @@
+{
+  "total": 300,
+  "live_llm": false,
+  "passed": 300,
+  "accuracy_pct": 100.0,
+  "rescued": 183,
+  "total_llm_cost_inr": 0.0,
+  "cost_per_rescued_inr": 0.0,
+  "by_action": {
+    "address_update": {
+      "passed": 55,
+      "total": 55
+    },
+    "close_politely": {
+      "passed": 20,
+      "total": 20
+    },
+    "no_promise": {
+      "passed": 17,
+      "total": 17
+    },
+    "no_reply": {
+      "passed": 21,
+      "total": 21
+    },
+    "opt_out": {
+      "passed": 15,
+      "total": 15
+    },
+    "prepaid": {
+      "passed": 31,
+      "total": 31
+    },
+    "reattempt": {
+      "passed": 97,
+      "total": 97
+    },
+    "redirect": {
+      "passed": 18,
+      "total": 18
+    },
+    "rto": {
+      "passed": 26,
+      "total": 26
+    }
+  },
+  "by_language": {
+    "en": {
+      "passed": 94,
+      "total": 94
+    },
+    "hi": {
+      "passed": 69,
+      "total": 69
+    },
+    "hinglish": {
+      "passed": 88,
+      "total": 88
+    },
+    "ta": {
+      "passed": 49,
+      "total": 49
+    }
+  },
+  "failed_count": 0,
+  "sample_failures": []
+}

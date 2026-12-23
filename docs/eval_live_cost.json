@@ -1,0 +1,59 @@
+{
+  "total": 15,
+  "live_llm": true,
+  "passed": 15,
+  "accuracy_pct": 100.0,
+  "rescued": 8,
+  "total_llm_cost_inr": 0.287669,
+  "cost_per_rescued_inr": 0.035959,
+  "by_action": {
+    "address_update": {
+      "passed": 2,
+      "total": 2
+    },
+    "close_politely": {
+      "passed": 2,
+      "total": 2
+    },
+    "no_reply": {
+      "passed": 1,
+      "total": 1
+    },
+    "opt_out": {
+      "passed": 2,
+      "total": 2
+    },
+    "prepaid": {
+      "passed": 1,
+      "total": 1
+    },
+    "reattempt": {
+      "passed": 5,
+      "total": 5
+    },
+    "redirect": {
+      "passed": 1,
+      "total": 1
+    },
+    "rto": {
+      "passed": 1,
+      "total": 1
+    }
+  },
+  "by_language": {
+    "en": {
+      "passed": 7,
+      "total": 7
+    },
+    "hi": {
+      "passed": 3,
+      "total": 3
+    },
+    "hinglish": {
+      "passed": 5,
+      "total": 5
+    }
+  },
+  "failed_count": 0,
+  "sample_failures": []
+}
