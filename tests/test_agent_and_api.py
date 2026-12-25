@@ -193,3 +193,41 @@ def test_pii_masker_strips_phone_and_street_address_before_llm() -> None:
     )
     assert not contains_raw_pii(masked, customer_phone="9167021521", raw_address_line1="Flat 302, Shanti Apartments, Sector 21")
     assert "[PHONE]" in masked and "[NEW_ADDRESS]" in masked
+
+def test_confirmation_reply_not_masked_as_address() -> None:
+    masked, _ = mask_pii_for_llm(
+        "Yes, correct",
+        customer_phone="9167021521",
+        customer_name="Kavya Sharma",
+        extracted_address={"line1": "Yes, correct", "landmark": None, "pincode": None},
+    )
+    assert masked == "Yes, correct"
+
+
+def test_no_reply_auto_triggers_voice_fallback(tmp_path) -> None:
+    client, tms, _ = _make_client(tmp_path)
+    cid = client.post("/api/eval/conversations", json={"awb": "DLVVOICE01", "language": "hi"}).json()["conversation_id"]
+    r1 = client.post(f"/api/eval/conversations/{cid}/remind").json()
+    assert r1["status"] == "reminder_sent"
+    r2 = client.post(f"/api/eval/conversations/{cid}/remind").json()
+    assert r2["status"] == "handed_to_ops"
+    assert r2["reply"] == ""
+    assert r2["voice_fallback_triggered"] is True
+    assert "1" in (r2.get("voice_script") or "")
+    assert len(tms.writes) == 0
+
+
+def test_ivr_dtmf_keypad_writes_reattempt_and_routes_ops(tmp_path) -> None:
+    client, tms, _ = _make_client(tmp_path)
+    cid1 = client.post("/api/eval/conversations", json={"awb": "DLVVOICE02", "language": "en"}).json()["conversation_id"]
+    res1 = client.post(f"/api/conversations/{cid1}/voice-dtmf", json={"digit": "1"}).json()
+    assert res1["ok"] is True
+    assert res1["action"] == "reattempt"
+    assert res1["slot"] == "morning"
+    assert len(tms.writes) == 1 and tms.writes[0]["action"] == "reattempt"
+
+    cid2 = client.post("/api/eval/conversations", json={"awb": "DLVVOICE03", "language": "hinglish"}).json()["conversation_id"]
+    res3 = client.post(f"/api/conversations/{cid2}/voice-dtmf", json={"digit": "3"}).json()
+    assert res3["ok"] is True
+    assert res3["action"] == "connect_ops"
+    assert len(tms.writes) == 1  # Press 3 does not write to TMS

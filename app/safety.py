@@ -86,7 +86,12 @@ def mask_pii_for_llm(
 
     if extracted_address:
         line1 = extracted_address.get("line1")
-        if line1 and len(line1) >= 4 and line1 in masked:
+        has_addr_signal = bool(
+            extracted_address.get("pincode")
+            or extracted_address.get("landmark")
+            or (line1 and (_ADDRESS_PREFIX_RE.search(line1) or re.search(r"\d", line1)))
+        )
+        if line1 and len(line1) >= 4 and has_addr_signal and line1 in masked:
             masked = masked.replace(line1, "[NEW_ADDRESS]")
             redactions["[NEW_ADDRESS]"] = line1
         landmark = extracted_address.get("landmark")

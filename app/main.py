@@ -246,7 +246,19 @@ def create_app(
     @app.put("/api/brands/{brand_name}")
     def edit_brand_config(brand_name: str, patch: Dict[str, Any]) -> Dict[str, Any]:
         return {"brand": update_brand_config(brand_name, patch)}
-    
+
+    @app.post("/api/conversations/{conversation_id}/voice-dtmf")
+    def handle_voice_dtmf(conversation_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        digit = str(payload.get("digit", "")).strip()
+        if digit not in ("1", "2", "3"):
+            raise HTTPException(status_code=400, detail="Invalid IVR digit. Expected '1', '2', or '3'.")
+        try:
+            return agent.handle_ivr_dtmf(conversation_id, digit)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        
     @app.get("/api/shipments")
     def list_shipments(
         status: Optional[str] = Query(default=None),

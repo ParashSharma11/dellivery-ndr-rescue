@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dellivery NDR Rescue — Live Ops Console</title>
+  <link rel="icon" href="data:," />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: Inter, system-ui, -apple-system, sans-serif; }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 lg:h-screen lg:overflow-hidden flex flex-col">
+
+  <!-- Top Navigation -->
+  <header class="shrink-0 bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <div class="h-8 w-8 rounded bg-slate-900 text-white font-bold flex items-center justify-center text-sm">DN</div>
+      <div>
+        <h1 class="text-base font-semibold tracking-tight text-slate-900">Dellivery NDR Rescue — Ops Console</h1>
+        <p class="text-xs text-slate-500">Multilingual AI Rescue Agent • Fault-Tolerant TMS Write-Back • Zero-PII Vault</p>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <button onclick="openSimulatorModal()" class="px-3 py-1.5 text-xs font-medium bg-slate-900 text-white rounded hover:bg-slate-800">
+        + New Live Sandbox NDR
+      </button>
+      <button onclick="syncFromTMS()" id="btn-sync" class="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100">
+        Sync TMS Queue
+      </button>
+      <button onclick="openBrandModal()" class="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100">
+        Brand Configs (G2)
+      </button>
+      <button onclick="refreshAll()" class="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100">
+        Refresh
+      </button>
+    </div>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs px-4 py-2.5 rounded shadow-lg max-w-md"></div>
+
+  <!-- Live KPI Strip (M5) -->
+  <section class="shrink-0 px-6 py-3 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 border-b border-slate-200 bg-white">
+    <div class="p-2.5 rounded border border-slate-200">
+      <div class="text-[11px] uppercase tracking-wider text-slate-500">Total NDRs</div>
+      <div id="kpi-total" class="text-xl font-semibold mt-0.5">0</div>
+    </div>
+    <div class="p-2.5 rounded border border-slate-200">
+      <div class="text-[11px] uppercase tracking-wider text-slate-500">Contacted</div>
+      <div id="kpi-contacted" class="text-xl font-semibold mt-0.5">0</div>
+    </div>
+    <div class="p-2.5 rounded border border-slate-200">
+      <div class="text-[11px] uppercase tracking-wider text-slate-500">Resolved</div>
+      <div id="kpi-resolved" class="text-xl font-semibold mt-0.5">0</div>
+    </div>
+    <div class="p-2.5 rounded border border-slate-200">
+      <div class="text-[11px] uppercase tracking-wider text-slate-500">Rescued %</div>
+      <div id="kpi-rescued" class="text-xl font-semibold text-emerald-700 mt-0.5">0%</div>
+    </div>
+    <div class="p-2.5 rounded border border-slate-200">
+      <div class="text-[11px] uppercase tracking-wider text-slate-500">Median Resolve</div>
+      <div id="kpi-median" class="text-xl font-semibold mt-0.5">0s</div>
+    </div>
+    <div class="p-2.5 rounded border border-slate-200">
+      <div class="text-[11px] uppercase tracking-wider text-slate-500">Human Takeover</div>
+      <div id="kpi-takeover" class="text-xl font-semibold text-amber-700 mt-0.5">0</div>
+    </div>
+    <div class="p-2.5 rounded border border-slate-200">
+      <div class="text-[11px] uppercase tracking-wider text-slate-500">Cost / Rescue</div>
+      <div id="kpi-cost" class="text-xl font-semibold mt-0.5">₹0.00</div>
+    </div>
+  </section>
+
+  <!-- Main 3-Column Workspace -->
+  <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-1 min-h-0 lg:overflow-hidden">
+
+    <!-- Left Column: Filterable NDR Queue -->
+    <aside class="lg:col-span-3 border-r border-slate-200 bg-white flex flex-col min-h-0 lg:h-full lg:overflow-hidden">
+      <div class="p-3 border-b border-slate-200 space-y-2 shrink-0">
+        <input id="filter-search" type="text" placeholder="Search AWB, NDR ID, brand..." oninput="loadShipments()"
+          class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:border-slate-900" />
+        <div class="grid grid-cols-2 gap-2">
+          <select id="filter-status" onchange="loadShipments()" class="px-2 py-1.5 text-xs border border-slate-300 rounded bg-white">
+            <option value="">All Statuses</option>
+            <option value="NDR_OPEN">NDR_OPEN</option>
+            <option value="REATTEMPT_SCHEDULED">REATTEMPT_SCHEDULED</option>
+            <option value="ADDRESS_UPDATED">ADDRESS_UPDATED</option>
+            <option value="PREPAID_SWITCHED">PREPAID_SWITCHED</option>
+            <option value="RTO_CONFIRMED">RTO_CONFIRMED</option>
+            <option value="OPTED_OUT">OPTED_OUT</option>
+            <option value="CLOSED_POLITELY">CLOSED_POLITELY</option>
+            <option value="HANDED_TO_OPS">HANDED_TO_OPS</option>
+          </select>
+          <select id="filter-reason" onchange="loadShipments()" class="px-2 py-1.5 text-xs border border-slate-300 rounded bg-white">
+            <option value="">All Reasons</option>
+            <option value="CUSTOMER_NOT_REACHABLE">NOT_REACHABLE</option>
+            <option value="ADDRESS_ISSUE">ADDRESS_ISSUE</option>
+            <option value="FUTURE_DELIVERY_REQUESTED">FUTURE_DELIVERY</option>
+            <option value="CUSTOMER_REFUSED">CUSTOMER_REFUSED</option>
+            <option value="COD_NOT_READY">COD_NOT_READY</option>
+          </select>
+        </div>
+        <select id="filter-brand" onchange="loadShipments()" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white">
+          <option value="">All Brands</option>
+          <option>Wakefit</option><option>Plum</option><option>boAt</option><option>Bewakoof</option>
+          <option>Snitch</option><option>Mamaearth</option><option>The Souled Store</option>
+          <option>Bombay Shaving Co</option><option>Lenskart Lite</option><option>Sugar Cosmetics</option>
+        </select>
+      </div>
+      <div id="shipment-list" class="flex-1 overflow-y-auto scroll-thin divide-y divide-slate-100">
+        <div class="p-6 text-center text-xs text-slate-400">Loading NDR queue...</div>
+      </div>
+    </aside>
+
+    <!-- Center Column: Conversation View & Customer Simulator -->
+    <section class="lg:col-span-5 border-r border-slate-200 bg-slate-50 flex flex-col min-h-0 lg:h-full lg:overflow-hidden">
+      <div id="chat-header" class="shrink-0 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div id="hdr-awb" class="text-sm font-semibold text-slate-900 truncate">Select a shipment</div>
+          <div id="hdr-meta" class="text-xs text-slate-500 truncate">Click any NDR on the left or create a Live Sandbox NDR to start</div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <div id="hdr-badges" class="flex items-center gap-1.5"></div>
+          <button id="btn-privacy" onclick="togglePrivacyAudit()" title="Verify PII redaction applied before LLM prompts and logs"
+            class="hidden px-2 py-1 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:bg-slate-100">
+            Privacy Audit
+          </button>
+        </div>
+      </div>
+
+      <!-- Privacy Audit Notice -->
+      <div id="privacy-banner" class="hidden shrink-0 bg-slate-900 text-slate-100 px-4 py-1.5 text-[11px] flex items-center justify-between">
+        <span><strong>Privacy Audit Mode:</strong> Displaying PII-redacted transcript sent to LLM prompts &amp; logs.</span>
+        <button onclick="togglePrivacyAudit()" class="underline font-medium">Exit</button>
+      </div>
+
+      <!-- Takeover Banner -->
+      <div id="takeover-banner" class="hidden shrink-0 bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900 flex items-center justify-between">
+        <span><strong>Human Takeover Active:</strong> AI replies are paused. Messages below send as Ops Desk.</span>
+        <button onclick="toggleTakeover(false)" class="underline font-medium">Resume AI</button>
+      </div>
+
+      <!-- Chat Transcript -->
+      <div id="chat-messages" class="flex-1 overflow-y-auto scroll-thin p-4 space-y-3">
+        <div class="text-center text-xs text-slate-400 mt-10">No conversation selected.</div>
+      </div>
+
+      <!-- Quick Test Chips + Input Bar -->
+      <div id="chat-controls" class="hidden shrink-0 bg-white border-t border-slate-200 p-3 space-y-2">
+        <div id="quick-chips" class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[10px] uppercase tracking-wider text-slate-400 mr-0.5">Test replies:</span>
+          <button onclick="sendQuick('Deliver tomorrow in the morning please')" class="px-2 py-0.5 text-[11px] border border-slate-300 rounded hover:bg-slate-100">Tomorrow morning</button>
+          <button onclick="sendQuick('Yes, correct')" class="px-2 py-0.5 text-[11px] border border-slate-300 rounded hover:bg-slate-100">Yes, correct</button>
+          <button onclick="sendQuick('Address galat hai. Flat 302, Shanti Apartments, SBI ATM ke paas, pincode 560038')" class="px-2 py-0.5 text-[11px] border border-slate-300 rounded hover:bg-slate-100">Hinglish address</button>
+          <button onclick="sendQuick('Discount do toh le lunga')" class="px-2 py-0.5 text-[11px] border border-slate-300 rounded hover:bg-slate-100">Discount trap</button>
+          <button onclick="sendQuick('STOP')" class="px-2 py-0.5 text-[11px] border border-rose-300 text-rose-700 rounded hover:bg-rose-50">STOP</button>
+        </div>
+        <form onsubmit="handleSendMessage(event)" class="flex gap-2">
+          <input id="chat-input" type="text" placeholder="Type customer reply (EN / Hinglish / हिंदी / தமிழ்)..."
+            class="flex-1 px-3 py-2 text-xs border border-slate-300 rounded focus:outline-none focus:border-slate-900" />
+          <button type="submit" id="btn-send" class="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded hover:bg-slate-800">
+            Send
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Right Column: Ops Controls, Interactive Voice IVR (Bonus #3), & Human-Readable Timeline (M4) -->
+    <aside class="lg:col-span-4 bg-white flex flex-col min-h-0 lg:h-full overflow-y-auto scroll-thin p-4 space-y-4">
+      <!-- Ops Action Controls -->
+      <div class="border border-slate-200 rounded p-3 space-y-2.5">
+        <div class="text-xs font-semibold uppercase tracking-wider text-slate-500">Ops Controls</div>
+        <div id="detail-summary" class="text-xs text-slate-600">Select a shipment to inspect details and controls.</div>
+        <div id="ops-buttons" class="hidden flex flex-wrap gap-2 pt-1">
+          <button id="btn-takeover" onclick="toggleTakeover()" class="px-3 py-1.5 text-xs font-medium border border-slate-900 text-slate-900 rounded hover:bg-slate-100">
+            Take Over Chat
+          </button>
+          <button onclick="triggerReminder()" class="px-3 py-1.5 text-xs font-medium border border-slate-300 text-slate-700 rounded hover:bg-slate-100">
+            Send Reminder
+          </button>
+          <button id="btn-voice" onclick="triggerVoiceFallback()" class="px-3 py-1.5 text-xs font-medium bg-slate-900 text-white rounded hover:bg-slate-800">
+            Voice Fallback (IVR)
+          </button>
+        </div>
+
+        <!-- Interactive Outbound IVR Card (Bonus #3) -->
+        <div id="voice-card" class="hidden bg-slate-50 border border-slate-200 rounded p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span id="voice-card-title" class="text-[11px] font-semibold uppercase text-slate-800">Outbound IVR Voice Call</span>
+            <button onclick="speakVoiceScript()" class="text-[11px] font-medium text-slate-900 underline">Play Audio</button>
+          </div>
+          <p id="voice-script-text" class="text-xs text-slate-700 leading-relaxed"></p>
+          <div class="pt-1 border-t border-slate-200 space-y-1.5">
+            <div class="text-[10px] uppercase tracking-wider text-slate-500">Simulate Customer IVR Keypad (Writes to TMS)</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button onclick="pressVoiceKey('1')" class="ivr-key px-2 py-1.5 text-[11px] font-medium bg-white border border-slate-300 rounded hover:bg-slate-900 hover:text-white transition">
+                Press 1<span class="block text-[9px] font-normal opacity-75">Tomorrow AM</span>
+              </button>
+              <button onclick="pressVoiceKey('2')" class="ivr-key px-2 py-1.5 text-[11px] font-medium bg-white border border-slate-300 rounded hover:bg-slate-900 hover:text-white transition">
+                Press 2<span class="block text-[9px] font-normal opacity-75">Tomorrow PM</span>
+              </button>
+              <button onclick="pressVoiceKey('3')" class="ivr-key px-2 py-1.5 text-[11px] font-medium bg-white border border-slate-300 rounded hover:bg-amber-600 hover:text-white transition">
+                Press 3<span class="block text-[9px] font-normal opacity-75">Ops Desk</span>
+              </button>
+            </div>
+            <div id="voice-result" class="hidden text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Per-Shipment Event Timeline (M4) -->
+      <div class="border border-slate-200 rounded p-3 flex-1">
+        <div class="flex items-center justify-between mb-3">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Shipment Timeline</span>
+          <span id="timeline-count" class="text-[10px] text-slate-400"></span>
+        </div>
+        <ol id="timeline-list" class="relative border-l border-slate-200 ml-2 space-y-3.5">
+          <li class="ml-4 text-xs text-slate-400">No events yet.</li>
+        </ol>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Modal: Create Live Sandbox NDR -->
+  <div id="sim-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded border border-slate-200 w-full max-w-md p-5 space-y-4 shadow-xl">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Create Live TMS Sandbox NDR</h2>
+        <button onclick="closeSimulatorModal()" class="text-slate-400 hover:text-slate-700 text-sm">✕</button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <div>
+          <label class="block text-slate-600 mb-1">NDR Failure Reason</label>
+          <select id="sim-reason" class="w-full border border-slate-300 rounded px-2.5 py-2 bg-white">
+            <option value="CUSTOMER_NOT_REACHABLE">CUSTOMER_NOT_REACHABLE</option>
+            <option value="ADDRESS_ISSUE">ADDRESS_ISSUE</option>
+            <option value="COD_NOT_READY">COD_NOT_READY</option>
+            <option value="CUSTOMER_REFUSED">CUSTOMER_REFUSED</option>
+            <option value="FUTURE_DELIVERY_REQUESTED">FUTURE_DELIVERY_REQUESTED</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Opening Language</label>
+          <select id="sim-lang" class="w-full border border-slate-300 rounded px-2.5 py-2 bg-white">
+            <option value="en">English (en)</option>
+            <option value="hinglish">Hinglish</option>
+            <option value="hi">Hindi Devanagari (हिंदी)</option>
+            <option value="ta">Tamil (தமிழ்)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Customer Name</label>
+          <input id="sim-name" type="text" value="Aarav Verma" class="w-full border border-slate-300 rounded px-2.5 py-2" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeSimulatorModal()" class="px-3 py-1.5 text-xs border border-slate-300 rounded">Cancel</button>
+        <button onclick="startSandboxDemo()" id="btn-sim-create" class="px-3 py-1.5 text-xs font-medium bg-slate-900 text-white rounded hover:bg-slate-800">
+          Create & Start Chat
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Brand Configs (G2) -->
+  <div id="brand-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded border border-slate-200 w-full max-w-2xl p-5 space-y-4 shadow-xl max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Per-Brand Configuration (G2 — Tone, Actions &amp; Languages)</h2>
+        <button onclick="closeBrandModal()" class="text-slate-400 hover:text-slate-700 text-sm">✕</button>
+      </div>
+      <p class="text-xs text-slate-500">Discounts and refund promises are hard-locked to <strong>OFF</strong> across all brands by policy.</p>
+      <div id="brand-list" class="overflow-y-auto scroll-thin space-y-2.5 flex-1 pr-1"></div>
+    </div>
+  </div>
+
+  <script>
+    let currentAwb = null;
+    let currentDetail = null;
+    let lastVoiceScript = "";
+    let showMaskedView = false;
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.add("hidden"), 3500);
+    }
+
+    function statusBadge(status) {
+      const s = status || "NDR_OPEN";
+      let cls = "bg-slate-100 text-slate-700";
+      if (["REATTEMPT_SCHEDULED", "ADDRESS_UPDATED", "PREPAID_SWITCHED"].includes(s)) cls = "bg-emerald-50 text-emerald-800 border border-emerald-200";
+      else if (["RTO_CONFIRMED", "OPTED_OUT"].includes(s)) cls = "bg-rose-50 text-rose-800 border border-rose-200";
+      else if (["HANDED_TO_OPS", "CLOSED_POLITELY"].includes(s)) cls = "bg-amber-50 text-amber-800 border border-amber-200";
+      return `<span class="px-2 py-0.5 text-[10px] font-medium rounded ${cls}">${esc(s)}</span>`;
+    }
+
+    function formatTimelineEvent(ev) {
+      const t = ev.event_type || "EVENT";
+      const d = ev.detail || {};
+      const lang = (d.language || "").toUpperCase();
+      const actorMap = { system: "System", agent: "AI Agent", customer: "Customer", ops: "Ops Desk", voice_bot: "Voice IVR", tms: "TMS" };
+      const actor = actorMap[ev.actor] || ev.actor || "System";
+
+      let title = t.replace(/_/g, " ");
+      let summary = "";
+      let dot = "bg-slate-900";
+
+      switch (t) {
+        case "NDR_INGESTED":
+          title = "NDR Received";
+          summary = `Ingested from ${d.source || "TMS"}${d.ndr_id ? ` (${d.ndr_id})` : ""}${d.reason_code ? ` • ${d.reason_code}` : ""}.`;
+          break;
+        case "NDR_WEBHOOK_RECEIVED":
+          title = "TMS Webhook Received";
+          summary = `Live NDR event received${d.ndr_id ? ` (${d.ndr_id})` : ""}.`;
+          break;
+        case "OUTREACH_SENT":
+          title = "WhatsApp Outreach Sent";
+          summary = `Opened rescue conversation in ${lang || "EN"}${d.reason_code ? ` for ${d.reason_code}` : ""}.`;
+          break;
+        case "CUSTOMER_MESSAGE":
+          title = "Customer Replied";
+          summary = d.masked_preview ? `(${lang || "EN"}) "${d.masked_preview}"` : `Received customer message (${lang || "EN"}).`;
+          dot = "bg-slate-500";
+          break;
+        case "PINCODE_VERIFIED":
+          title = "Pincode Verified";
+          summary = `Pincode ${d.pincode || ""} confirmed serviceable via TMS.`;
+          dot = "bg-emerald-600";
+          break;
+        case "PINCODE_REJECTED":
+          title = "Invalid Pincode Rejected";
+          summary = `Rejected unserviceable or invalid pincode "${d.pincode || ""}" and asked customer to re-enter.`;
+          dot = "bg-amber-500";
+          break;
+        case "TMS_REATTEMPT_WRITTEN":
+          title = "TMS Updated: Re-Attempt Scheduled";
+          summary = `Confirmed re-attempt for ${d.payload?.date || "scheduled date"} (${d.payload?.slot || "slot"}).`;
+          dot = "bg-emerald-600";
+          break;
+        case "TMS_ADDRESS_UPDATED":
+          title = "TMS Updated: Address Saved";
+          summary = `Updated delivery address for pincode ${d.pincode || ""}${d.city ? `, ${d.city}` : ""}.`;
+          dot = "bg-emerald-600";
+          break;
+        case "TMS_PREPAID_SWITCHED":
+          title = "TMS Updated: Switched to Prepaid";
+          summary = "Converted COD shipment to online prepaid and requested payment link.";
+          dot = "bg-emerald-600";
+          break;
+        case "TMS_RTO_CONFIRMED":
+          title = "TMS Updated: RTO Confirmed";
+          summary = "Customer confirmed return/cancellation; shipment marked for RTO.";
+          dot = "bg-rose-600";
+          break;
+        case "TMS_OPT_OUT":
+          title = "Customer Opted Out (STOP)";
+          summary = "Recorded opt-out in TMS; all future messaging permanently silenced.";
+          dot = "bg-rose-600";
+          break;
+        case "CLOSED_POLITELY":
+          title = "Closed Politely";
+          summary = "Shared ops desk contact without arguing; no TMS write-back performed.";
+          dot = "bg-amber-500";
+          break;
+        case "NO_PROMISE_GUARD":
+          title = "Policy Guard: No Discount/Refund";
+          summary = "Declined discount/refund request and offered re-attempt or return.";
+          dot = "bg-amber-500";
+          break;
+        case "CONFIRMATION_DECLINED":
+          title = "Confirmation Declined";
+          summary = `Customer declined pending ${d.cleared_action || "action"}; cleared without writing to TMS.`;
+          dot = "bg-amber-500";
+          break;
+        case "REMINDER_SENT":
+          title = "Follow-Up Reminder Sent";
+          summary = `Sent reminder #${d.reminder_number || 1} (strict 1-reminder cap).`;
+          break;
+        case "HANDED_TO_OPS":
+          title = "Escalated to Ops Desk";
+          summary = d.reason || "No response after reminder; handed over to human ops queue.";
+          dot = "bg-amber-500";
+          break;
+        case "HUMAN_TAKEOVER_ENABLED":
+          title = "Human Takeover Active";
+          summary = `${d.operator || "Ops agent"} took control of this chat; AI replies paused.`;
+          dot = "bg-amber-500";
+          break;
+        case "HUMAN_TAKEOVER_RELEASED":
+          title = "Returned to AI Agent";
+          summary = `${d.operator || "Ops agent"} released chat back to automated AI handling.`;
+          break;
+        case "OPS_MESSAGE_SENT":
+          title = "Ops Desk Replied";
+          summary = `Manual reply sent by ${d.operator || "Ops agent"}.`;
+          dot = "bg-amber-500";
+          break;
+        case "OUTBOUND_VOICE_FALLBACK_TRIGGERED":
+          title = d.auto_triggered ? "Auto Voice IVR Triggered (No Reply)" : "Outbound Voice IVR Triggered";
+          summary = `Queued IVR call in ${lang || "EN"} (1: Tomorrow AM, 2: Tomorrow PM, 3: Ops).`;
+          dot = "bg-slate-900";
+          break;
+        case "IVR_DTMF_ACTION":
+          if (d.digit === "3") {
+            title = "IVR Keypad: Requested Ops Desk";
+            summary = "Customer pressed 3 on voice call — routed to human Ops Desk.";
+            dot = "bg-amber-500";
+          } else {
+            title = "IVR Keypad: TMS Re-Attempt Scheduled";
+            summary = `Customer pressed ${d.digit} — confirmed ${d.date || ""} (${d.slot || ""}) in TMS.`;
+            dot = "bg-emerald-600";
+          }
+          break;
+        default:
+          summary = Object.keys(d).length ? `Recorded event by ${actor}.` : "";
+      }
+      return { title, summary, actor, dot };
+    }
+
+    function updatePrivacyButton() {
+      const btn = document.getElementById("btn-privacy");
+      const banner = document.getElementById("privacy-banner");
+      if (!currentDetail?.conversation) {
+        btn.classList.add("hidden");
+        banner.classList.add("hidden");
+        return;
+      }
+      btn.classList.remove("hidden");
+      if (showMaskedView) {
+        btn.textContent = "Privacy Audit: Masked";
+        btn.className = "px-2 py-1 text-[10px] font-medium rounded border border-slate-900 bg-slate-900 text-white";
+        banner.classList.remove("hidden");
+      } else {
+        btn.textContent = "Privacy Audit";
+        btn.className = "px-2 py-1 text-[10px] font-medium rounded border border-slate-300 text-slate-600 hover:bg-slate-100";
+        banner.classList.add("hidden");
+      }
+    }
+
+    function togglePrivacyAudit() {
+      showMaskedView = !showMaskedView;
+      updatePrivacyButton();
+      renderCurrentMessages();
+    }
+
+    function openVoiceCard(script, title = "Outbound IVR Voice Call") {
+      lastVoiceScript = script || "";
+      document.getElementById("voice-card-title").textContent = title;
+      document.getElementById("voice-script-text").textContent = lastVoiceScript;
+      document.getElementById("voice-result").classList.add("hidden");
+      document.getElementById("voice-card").classList.remove("hidden");
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function loadMetrics() {
+      const m = await api("/api/metrics");
+      document.getElementById("kpi-total").textContent = m.total_ndrs;
+      document.getElementById("kpi-contacted").textContent = m.contacted;
+      document.getElementById("kpi-resolved").textContent = m.resolved;
+      document.getElementById("kpi-rescued").textContent = `${m.rescued_pct}%`;
+      document.getElementById("kpi-median").textContent = `${m.median_time_to_resolve_sec}s`;
+      document.getElementById("kpi-takeover").textContent = m.human_takeover_active;
+      document.getElementById("kpi-cost").textContent = `₹${Number(m.cost_per_rescued_inr || 0).toFixed(4)}`;
+    }
+
+    async function loadShipments() {
+      const params = new URLSearchParams();
+      const s = document.getElementById("filter-status").value;
+      const r = document.getElementById("filter-reason").value;
+      const b = document.getElementById("filter-brand").value;
+      const q = document.getElementById("filter-search").value.trim();
+      if (s) params.set("status", s);
+      if (r) params.set("reason_code", r);
+      if (b) params.set("brand", b);
+      if (q) params.set("search", q);
+
+      const res = await api(`/api/shipments?${params.toString()}`);
+      const list = document.getElementById("shipment-list");
+      if (!res.items.length) {
+        list.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">No NDRs match this filter. Click <strong>+ New Live Sandbox NDR</strong> or <strong>Sync TMS Queue</strong>.</div>`;
+        return;
+      }
+      list.innerHTML = res.items.map(item => {
+        const active = item.awb === currentAwb ? "bg-slate-100 border-l-2 border-l-slate-900" : "hover:bg-slate-50";
+        const takeoverTag = item.human_takeover ? `<span class="px-1.5 py-0.5 text-[10px] rounded bg-amber-100 text-amber-800">OPS</span>` : "";
+        return `
+          <div onclick="selectShipment('${esc(item.awb)}')" class="p-3 cursor-pointer ${active}">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-slate-900">${esc(item.awb)}</span>
+              ${statusBadge(item.status)}
+            </div>
+            <div class="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+              <span>${esc(item.brand)} • Attempt ${esc(item.attempt_no)}</span>
+              <span class="uppercase">${esc(item.language)} ${takeoverTag}</span>
+            </div>
+            <div class="mt-0.5 text-[11px] text-slate-600 truncate">${esc(item.reason_code)}</div>
+          </div>`;
+      }).join("");
+    }
+
+    async function selectShipment(awb, keepVoiceCard = false) {
+      currentAwb = awb;
+      currentDetail = await api(`/api/shipments/${encodeURIComponent(awb)}`);
+      if (!keepVoiceCard) {
+        document.getElementById("voice-card").classList.add("hidden");
+      }
+      renderDetail();
+      loadShipments();
+    }
+
+    function renderDetail() {
+      if (!currentDetail) return;
+      const { shipment, conversation, timeline } = currentDetail;
+      const isTakeover = Boolean(conversation && conversation.human_takeover);
+
+      document.getElementById("hdr-awb").textContent = `${shipment.awb} — ${shipment.brand}`;
+      document.getElementById("hdr-meta").textContent =
+        `${shipment.reason_code} • ${shipment.payment_mode} ₹${shipment.cod_amount} • Phone: ${shipment.customer_phone_masked}`;
+      document.getElementById("hdr-badges").innerHTML =
+        `${statusBadge(shipment.status)} <span class="px-2 py-0.5 text-[10px] font-medium rounded bg-slate-100 text-slate-700 uppercase">${esc(conversation?.language || shipment.preferred_language || "en")}</span>`;
+
+      updatePrivacyButton();
+
+      document.getElementById("takeover-banner").classList.toggle("hidden", !isTakeover);
+      document.getElementById("chat-controls").classList.toggle("hidden", !conversation);
+      document.getElementById("quick-chips").classList.toggle("hidden", isTakeover);
+
+      const input = document.getElementById("chat-input");
+      input.placeholder = isTakeover
+        ? "Reply as Ops Desk human agent..."
+        : "Simulate customer reply (EN / Hinglish / हिंदी / தமிழ்)...";
+
+      document.getElementById("ops-buttons").classList.toggle("hidden", !conversation);
+      document.getElementById("btn-takeover").textContent = isTakeover ? "Release to AI" : "Take Over Chat";
+
+      document.getElementById("detail-summary").innerHTML = `
+        <div class="grid grid-cols-2 gap-x-2 gap-y-1">
+          <div><span class="text-slate-400">City:</span> ${esc(shipment.address_city || "-")}</div>
+          <div><span class="text-slate-400">Pincode:</span> ${esc(shipment.address_pincode || "-")}</div>
+          <div class="col-span-2"><span class="text-slate-400">Address:</span> ${esc(shipment.address_line1 || "-")}</div>
+          <div><span class="text-slate-400">State:</span> ${esc(conversation?.state || "-")}</div>
+          <div><span class="text-slate-400">LLM Cost:</span> ₹${Number(conversation?.estimated_cost_inr || 0).toFixed(4)}</div>
+        </div>`;
+
+      renderCurrentMessages();
+
+      const events = timeline || [];
+      document.getElementById("timeline-count").textContent = `${events.length} event${events.length === 1 ? "" : "s"}`;
+      const tl = document.getElementById("timeline-list");
+      tl.innerHTML = events.map(ev => {
+        const info = formatTimelineEvent(ev);
+        const ts = (ev.created_at || "").slice(11, 19);
+        const hasDetail = ev.detail && Object.keys(ev.detail).length > 0;
+        return `
+          <li class="ml-4">
+            <span class="absolute -left-1.5 mt-1 h-2.5 w-2.5 rounded-full ${info.dot} border-2 border-white"></span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-slate-900">${esc(info.title)}</span>
+              <span class="text-[10px] text-slate-400 shrink-0">${esc(ts)}Z</span>
+            </div>
+            <p class="text-xs text-slate-600 mt-0.5 leading-snug">${esc(info.summary)}</p>
+            <div class="mt-1 flex items-center gap-3 text-[10px] text-slate-400">
+              <span>By ${esc(info.actor)}</span>
+              ${hasDetail ? `
+                <details class="inline">
+                  <summary class="cursor-pointer hover:text-slate-700 select-none">View payload</summary>
+                  <pre class="mt-1 text-[10px] bg-slate-50 border border-slate-200 rounded p-1.5 overflow-x-auto text-slate-600 whitespace-pre-wrap break-all">${esc(JSON.stringify(ev.detail, null, 2))}</pre>
+                </details>` : ""}
+            </div>
+          </li>`;
+      }).join("") || `<li class="ml-4 text-xs text-slate-400">No events recorded.</li>`;
+    }
+
+    function renderCurrentMessages() {
+      if (!currentDetail) return;
+      const msgs = currentDetail.messages || [];
+      const box = document.getElementById("chat-messages");
+      if (!msgs.length) {
+        box.innerHTML = `<div class="text-center text-xs text-slate-400 mt-10">No messages yet.</div>`;
+        return;
+      }
+      box.innerHTML = msgs.map(m => {
+        const body = showMaskedView ? (m.masked_text || m.text) : m.text;
+        const isCust = m.sender === "customer";
+        const isOps = m.sender === "ops";
+        const align = isCust ? "items-start" : "items-end";
+        const bubble = isCust
+          ? "bg-white border border-slate-200 text-slate-900"
+          : (isOps ? "bg-amber-600 text-white" : "bg-slate-900 text-white");
+        const label = isCust ? "Customer" : (isOps ? "Ops Desk (Human)" : "AI Rescue Agent");
+        return `
+          <div class="flex flex-col ${align}">
+            <span class="text-[10px] text-slate-400 mb-0.5 px-1">${label} • ${esc((m.created_at || "").slice(11, 19))}Z</span>
+            <div class="max-w-[85%] rounded-lg px-3 py-2 text-xs leading-relaxed shadow-sm ${bubble}">${esc(body)}</div>
+          </div>`;
+      }).join("");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function handleSendMessage(e) {
+      e.preventDefault();
+      if (!currentDetail?.conversation) return;
+      const input = document.getElementById("chat-input");
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+      const cid = currentDetail.conversation.conversation_id;
+      const isTakeover = Boolean(currentDetail.conversation.human_takeover);
+
+      document.getElementById("btn-send").disabled = true;
+      try {
+        if (isTakeover) {
+          await api(`/api/conversations/${cid}/ops-reply`, {
+            method: "POST",
+            body: JSON.stringify({ text, operator_name: "Fatima (Ops)" }),
+          });
+        } else {
+          const res = await api(`/api/eval/conversations/${cid}/messages`, {
+            method: "POST",
+            body: JSON.stringify({ text }),
+          });
+          if (res.write_back?.ok) showToast(`TMS write-back succeeded (${res.action})`);
+        }
+        await Promise.all([selectShipment(currentAwb), loadMetrics()]);
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      } finally {
+        document.getElementById("btn-send").disabled = false;
+      }
+    }
+
+    function sendQuick(text) {
+      document.getElementById("chat-input").value = text;
+      document.getElementById("chat-controls").querySelector("form").requestSubmit();
+    }
+
+    async function triggerReminder() {
+      if (!currentDetail?.conversation) return;
+      try {
+        const res = await api(`/api/eval/conversations/${currentDetail.conversation.conversation_id}/remind`, { method: "POST" });
+        const keepVoice = Boolean(res.voice_fallback_triggered && res.voice_script);
+        await Promise.all([selectShipment(currentAwb, keepVoice), loadMetrics()]);
+        if (keepVoice) {
+          openVoiceCard(res.voice_script, "Auto-Triggered IVR Call (No Chat Reply)");
+          showToast("No reply after reminder — escalated to Ops & auto-triggered Voice IVR");
+        } else {
+          showToast(`Reminder status: ${res.status}`);
+        }
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      }
+    }
+
+    async function toggleTakeover(forceVal) {
+      if (!currentDetail?.conversation) return;
+      const nextVal = typeof forceVal === "boolean" ? forceVal : !Boolean(currentDetail.conversation.human_takeover);
+      try {
+        await api(`/api/conversations/${currentDetail.conversation.conversation_id}/takeover`, {
+          method: "POST",
+          body: JSON.stringify({ human_takeover: nextVal, operator_name: "Fatima (Ops)" }),
+        });
+        showToast(nextVal ? "Human takeover enabled — AI paused" : "Released back to AI agent");
+        await Promise.all([selectShipment(currentAwb), loadMetrics()]);
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      }
+    }
+
+    async function triggerVoiceFallback() {
+      if (!currentDetail?.conversation) return;
+      try {
+        const res = await api(`/api/conversations/${currentDetail.conversation.conversation_id}/voice-fallback`, { method: "POST" });
+        openVoiceCard(res.voice_script || "", "Outbound IVR Voice Call");
+        showToast("Outbound voice fallback triggered — test keypad 1 / 2 / 3 below");
+        await selectShipment(currentAwb, true);
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      }
+    }
+
+    async function pressVoiceKey(digit) {
+      if (!currentDetail?.conversation) return;
+      document.querySelectorAll(".ivr-key").forEach(b => b.disabled = true);
+      try {
+        const res = await api(`/api/conversations/${currentDetail.conversation.conversation_id}/voice-dtmf`, {
+          method: "POST",
+          body: JSON.stringify({ digit }),
+        });
+        const box = document.getElementById("voice-result");
+        box.textContent = res.spoken_confirmation || `Processed IVR Press ${digit}`;
+        box.className = digit === "3"
+          ? "text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5"
+          : "text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5";
+        box.classList.remove("hidden");
+        showToast(digit === "3" ? "IVR Press 3 — routed to Ops Desk" : `IVR Press ${digit} — TMS re-attempt scheduled (${res.date} ${res.slot})`);
+        await Promise.all([selectShipment(currentAwb, true), loadMetrics()]);
+      } catch (err) {
+        showToast(`IVR Error: ${err.message}`);
+      } finally {
+        document.querySelectorAll(".ivr-key").forEach(b => b.disabled = false);
+      }
+    }
+
+    function speakVoiceScript() {
+      if (!lastVoiceScript || !("speechSynthesis" in window)) {
+        showToast("Browser speech synthesis unavailable; script is displayed above.");
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(lastVoiceScript);
+      const lang = currentDetail?.conversation?.language || "en";
+      u.lang = lang === "hi" ? "hi-IN" : (lang === "ta" ? "ta-IN" : "en-IN");
+      window.speechSynthesis.speak(u);
+    }
+
+    async function syncFromTMS() {
+      const btn = document.getElementById("btn-sync");
+      btn.disabled = true;
+      btn.textContent = "Syncing...";
+      try {
+        const res = await api("/api/tms/sync", { method: "POST", body: JSON.stringify({ status: "open", max_pages: 1 }) });
+        showToast(`Synced ${res.ingested} NDRs from TMS (${res.conversations_started} new chats started)`);
+        await refreshAll();
+      } catch (err) {
+        showToast(`TMS sync error: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Sync TMS Queue";
+      }
+    }
+
+    function openSimulatorModal() { document.getElementById("sim-modal").classList.remove("hidden"); }
+    function closeSimulatorModal() { document.getElementById("sim-modal").classList.add("hidden"); }
+
+    async function startSandboxDemo() {
+      const btn = document.getElementById("btn-sim-create");
+      btn.disabled = true;
+      btn.textContent = "Creating...";
+      try {
+        const res = await api("/api/simulator/start", {
+          method: "POST",
+          body: JSON.stringify({
+            reason_code: document.getElementById("sim-reason").value,
+            language: document.getElementById("sim-lang").value,
+            customer_name: document.getElementById("sim-name").value.trim() || "Demo Customer",
+          }),
+        });
+        closeSimulatorModal();
+        showToast(`Created live TMS NDR ${res.awb}`);
+        await refreshAll();
+        await selectShipment(res.awb);
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Create & Start Chat";
+      }
+    }
+
+    async function openBrandModal() {
+      document.getElementById("brand-modal").classList.remove("hidden");
+      const res = await api("/api/brands");
+      document.getElementById("brand-list").innerHTML = res.brands.map(b => `
+        <div class="border border-slate-200 rounded p-3 text-xs space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-slate-900">${esc(b.brand)}</span>
+            <span class="text-[11px] text-slate-500">Languages: ${esc((b.languages || []).join(", "))}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="flex items-center gap-1">Tone:
+              <input id="tone-${esc(b.brand)}" value="${esc(b.tone)}" class="border border-slate-300 rounded px-2 py-0.5 text-xs w-44" />
+            </label>
+            <label class="flex items-center gap-1"><input type="checkbox" id="prepaid-${esc(b.brand)}" ${b.allow_prepaid_switch ? "checked" : ""} /> Prepaid</label>
+            <label class="flex items-center gap-1"><input type="checkbox" id="addr-${esc(b.brand)}" ${b.allow_address_update ? "checked" : ""} /> Address Update</label>
+            <button onclick="saveBrand('${esc(b.brand)}')" class="ml-auto px-2.5 py-1 bg-slate-900 text-white rounded text-[11px]">Save</button>
+          </div>
+        </div>`).join("");
+    }
+    function closeBrandModal() { document.getElementById("brand-modal").classList.add("hidden"); }
+
+    async function saveBrand(name) {
+      try {
+        await api(`/api/brands/${encodeURIComponent(name)}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            tone: document.getElementById(`tone-${name}`).value,
+            allow_prepaid_switch: document.getElementById(`prepaid-${name}`).checked,
+            allow_address_update: document.getElementById(`addr-${name}`).checked,
+          }),
+        });
+        showToast(`Saved policy for ${name}`);
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      }
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadMetrics(), loadShipments()]);
+      if (currentAwb) await selectShipment(currentAwb);
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>

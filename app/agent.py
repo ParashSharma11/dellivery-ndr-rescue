@@ -1,4 +1,4 @@
-"""Multilingual NDR Rescue Agent (M3 + G2 Brand Rules + Bonus #1 Pincode Check + Bonus #2 Native HI/TA)."""
+"""Multilingual NDR Rescue Agent (M3 + G2 Brand Rules + Bonus #1 Pincode Check + Bonus #2 Native HI/TA + Bonus #3 IVR)."""
 
 from __future__ import annotations
 
@@ -158,6 +158,17 @@ def _reminder_message(shipment: Dict[str, Any], lang: str) -> str:
     }.get(lang, "")
 
 
+def _voice_ivr_script(shipment: Dict[str, Any], lang: str) -> str:
+    brand = shipment.get("brand") or "your"
+    awb = shipment.get("awb") or ""
+    return {
+        "en": f"Hello! This is an automated call from Dellivery regarding your {brand} order {awb}. Press 1 to schedule delivery for tomorrow morning, press 2 for tomorrow evening, or press 3 to connect with our ops desk.",
+        "hinglish": f"Namaste! Yeh Dellivery ki taraf se aapke {brand} order {awb} ke liye automated call hai. Kal subah delivery ke liye 1 dabayein, kal shaam ke liye 2 dabayein, ya ops team se baat karne ke liye 3 dabayein.",
+        "hi": f"नमस्ते! यह Dellivery की ओर से आपके {brand} ऑर्डर {awb} के लिए कॉल है। कल सुबह डिलीवरी के लिए 1 दबाएं, कल शाम के लिए 2 दबाएं, या ऑप्स टीम से बात करने के लिए 3 दबाएं।",
+        "ta": f"வணக்கம்! இது Dellivery இலிருந்து உங்கள் {brand} ஆர்டர் {awb} பற்றிய அழைப்பு. நாளை காலை டெலிவரிக்கு 1 ஐ அழுத்தவும், நாளை மாலைக்கு 2 ஐ அழுத்தவும், அல்லது உதவிக்கு 3 ஐ அழுத்தவும்.",
+    }.get(lang, f"Hello from Dellivery regarding order {awb}. Press 1 for tomorrow morning, 2 for tomorrow evening, or 3 for ops desk.")
+
+
 # --- Deterministic Intent & Slot Extraction Helpers ---
 
 _CONFIRM_RE = re.compile(
@@ -287,12 +298,37 @@ class NDRAgent:
                 {"conversation_id": conversation_id, "reason": "No customer reply after 1 reminder"},
                 actor="system",
             )
+            brand_cfg = get_brand_config(shipment.get("brand"))
+            voice_triggered = False
+            voice_script: Optional[str] = None
+            if brand_cfg.voice_fallback_enabled:
+                lang = conv.get("language") or shipment.get("preferred_language") or "en"
+                voice_script = _voice_ivr_script(shipment, lang)
+                voice_triggered = True
+                self.db.add_timeline_event(
+                    conv["awb"],
+                    "OUTBOUND_VOICE_FALLBACK_TRIGGERED",
+                    {
+                        "conversation_id": conversation_id,
+                        "language": lang,
+                        "auto_triggered": True,
+                        "reason": "Auto-triggered after unanswered chat reminder",
+                        "ivr_options": [
+                            "1: Tomorrow morning",
+                            "2: Tomorrow evening",
+                            "3: Connect to Ops",
+                        ],
+                    },
+                    actor="voice_bot",
+                )
             return {
                 "conversation_id": conversation_id,
                 "awb": conv["awb"],
                 "status": "handed_to_ops",
                 "action": "no_reply",
                 "reply": "",
+                "voice_fallback_triggered": voice_triggered,
+                "voice_script": voice_script,
             }
 
         rem = _reminder_message(shipment, conv.get("language") or "en")
@@ -311,6 +347,111 @@ class NDRAgent:
             "action": "no_reply",
             "reply": rem,
         }
+
+    def handle_ivr_dtmf(self, conversation_id: str, digit: str) -> Dict[str, Any]:
+        """Handle simulated IVR keypad presses (1: Tomorrow AM, 2: Tomorrow PM, 3: Ops Desk)."""
+        conv = self.db.get_conversation(conversation_id)
+        if not conv:
+            raise ValueError(f"Conversation {conversation_id} not found.")
+        awb = conv["awb"]
+        shipment = self.db.get_shipment(awb) or {"awb": awb}
+        if conv["state"] == "OPTED_OUT" or shipment.get("opted_out"):
+            raise ValueError("Customer has opted out; IVR actions are blocked.")
+
+        lang = conv.get("language") or shipment.get("preferred_language") or "en"
+        clean_digit = str(digit).strip()
+
+        if clean_digit in ("1", "2"):
+            slot = "morning" if clean_digit == "1" else "evening"
+            date_str, shifted = resolve_reattempt_date(1)
+            tms = self.tms_client_factory(conv.get("tms_api_key"))
+            try:
+                write_back = tms.schedule_reattempt(
+                    awb, date_str, slot, note=f"Confirmed via outbound IVR keypad (Press {clean_digit})"
+                )
+            except TMSClientError as exc:
+                raise RuntimeError(f"TMS reattempt write-back failed: {exc}") from exc
+
+            self.db.update_shipment_outcome(awb, status="REATTEMPT_SCHEDULED", outcome="reattempt", resolved=True)
+            self.db.update_conversation(conversation_id, state="RESOLVED", human_takeover=0, pending_action=None)
+            self.db.add_timeline_event(
+                awb,
+                "IVR_DTMF_ACTION",
+                {
+                    "conversation_id": conversation_id,
+                    "digit": clean_digit,
+                    "action": "reattempt",
+                    "date": date_str,
+                    "slot": slot,
+                    "sunday_shifted": shifted,
+                    "write_back": write_back,
+                },
+                actor="voice_bot",
+            )
+            s_lbl = _slot_label(slot, lang)
+            spoken = {
+                "en": f"Confirmed via voice call! Your order {awb} is scheduled for re-attempt on {date_str} ({s_lbl}). Thank you.",
+                "hinglish": f"Voice call par confirm ho gaya! Aapka order {awb} {date_str} ({s_lbl}) ke liye re-attempt schedule ho gaya hai. Dhanyavaad.",
+                "hi": f"वॉइस कॉल पर पुष्टि हो गई! आपका ऑर्डर {awb} {date_str} ({s_lbl}) के लिए दोबारा डिलीवरी हेतु तय कर दिया गया है। धन्यवाद।",
+                "ta": f"குரல் அழைப்பில் உறுதி செய்யப்பட்டது! உங்கள் ஆர்டர் {awb} {date_str} ({s_lbl}) அன்று மீண்டும் டெலிவரி செய்யப்படும். நன்றி.",
+            }.get(lang, f"Confirmed via voice call for {date_str} ({slot}).")
+            self.db.add_message(
+                conversation_id,
+                awb,
+                "agent",
+                f"[IVR Press {clean_digit}] {spoken}",
+                masked_text=f"[IVR Press {clean_digit}] {spoken}",
+            )
+            return {
+                "ok": True,
+                "conversation_id": conversation_id,
+                "awb": awb,
+                "digit": clean_digit,
+                "action": "reattempt",
+                "date": date_str,
+                "slot": slot,
+                "spoken_confirmation": spoken,
+                "write_back": write_back,
+            }
+
+        if clean_digit == "3":
+            self.db.update_conversation(conversation_id, state="HANDED_TO_OPS", human_takeover=1)
+            self.db.update_shipment_outcome(awb, status="HANDED_TO_OPS", outcome="no_reply")
+            self.db.add_timeline_event(
+                awb,
+                "IVR_DTMF_ACTION",
+                {
+                    "conversation_id": conversation_id,
+                    "digit": "3",
+                    "action": "connect_ops",
+                    "reason": "Customer pressed 3 on IVR to connect with human Ops Desk",
+                },
+                actor="voice_bot",
+            )
+            spoken = {
+                "en": "Connecting you to our Dellivery Ops Desk. Human takeover is now active.",
+                "hinglish": "Aapko Dellivery Ops Desk se connect kiya ja raha hai. Human agent ab aapki madad karenge.",
+                "hi": "आपको Dellivery ऑप्स टीम से जोड़ा जा रहा है। अब हमारे प्रतिनिधि आपकी सहायता करेंगे।",
+                "ta": "உங்களை Dellivery உதவி மையத்துடன் இணைக்கிறோம். இப்போது எங்கள் முகவர் உங்களுக்கு உதவுவார்.",
+            }.get(lang, "Connecting you to our Dellivery Ops Desk.")
+            self.db.add_message(
+                conversation_id,
+                awb,
+                "agent",
+                f"[IVR Press 3] {spoken}",
+                masked_text=f"[IVR Press 3] {spoken}",
+            )
+            return {
+                "ok": True,
+                "conversation_id": conversation_id,
+                "awb": awb,
+                "digit": "3",
+                "action": "connect_ops",
+                "spoken_confirmation": spoken,
+                "write_back": None,
+            }
+
+        raise ValueError("Invalid IVR keypad digit. Expected '1', '2', or '3'.")
 
     def _polish_with_gemini(
         self,
