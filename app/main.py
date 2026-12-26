@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+import logging
+import os
 from pathlib import Path
+import threading
 from typing import Any, Callable, Dict, Optional
 import uuid
 
@@ -15,6 +19,8 @@ from app.brand_config import get_brand_config, list_brand_configs, update_brand_
 from app.config import Settings, load_settings
 from app.db import Database
 from app.tms_client import TMSClient, TMSClientError
+
+logger = logging.getLogger(__name__)
 
 
 # --- Request Models ---
@@ -76,6 +82,7 @@ def create_app(
     cfg = settings or load_settings()
     database = db or Database(cfg.database_path)
     llm_pool = GeminiKeyPool(cfg.gemini_api_keys, model=cfg.gemini_model)
+    sync_lock = threading.Lock()
 
     def default_tms_factory(override_key: Optional[str] = None) -> TMSClient:
         key = (override_key or cfg.tms_api_key).strip()
@@ -86,10 +93,52 @@ def create_app(
     factory = tms_client_factory or default_tms_factory
     agent = NDRAgent(db=database, tms_client_factory=factory, llm_pool=llm_pool, use_llm_polish=use_llm_polish)
 
+    def _run_tms_sync(status: str = "open", max_pages: int = 2, source: str = "tms_poll") -> Dict[str, int]:
+        with sync_lock:
+            client = factory(None)
+            ingested = 0
+            started = 0
+            for ndr in client.iter_ndrs(status=status, per_page=50, max_pages=max_pages):
+                existed = database.get_shipment(ndr["awb"]) is not None
+                shipment = database.upsert_shipment(ndr)
+                ingested += 1
+                if not existed:
+                    database.add_timeline_event(
+                        shipment["awb"], "NDR_INGESTED", {"source": source, "ndr_id": ndr.get("ndr_id")}, actor="system"
+                    )
+                if not database.get_conversation_by_awb(shipment["awb"]):
+                    conv_id = f"conv_{uuid.uuid4().hex[:12]}"
+                    agent.start_conversation(conv_id, shipment)
+                    started += 1
+            return {"ingested": ingested, "conversations_started": started}
+
+    def _startup_auto_sync() -> None:
+        try:
+            if not database.list_shipments(limit=1):
+                res = _run_tms_sync(status="open", max_pages=1, source="startup_auto_sync")
+                logger.info(
+                    "Production startup auto-sync complete: ingested=%s, conversations_started=%s",
+                    res["ingested"],
+                    res["conversations_started"],
+                )
+        except Exception as exc:
+            logger.warning("Production startup auto-sync skipped due to error: %s", exc)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        is_prod = (
+            os.getenv("APP_ENV", "").strip().lower() == "production"
+            or os.getenv("RENDER", "").strip().lower() == "true"
+        )
+        if is_prod and tms_client_factory is None and bool((cfg.tms_api_key or "").strip()):
+            threading.Thread(target=_startup_auto_sync, name="tms-startup-sync", daemon=True).start()
+        yield
+
     app = FastAPI(
         title="Dellivery NDR Rescue",
         description="Fault-tolerant TMS integration, multilingual AI WhatsApp rescue agent, and Ops Console.",
         version="1.0.0",
+        lifespan=lifespan,
     )
     app.state.settings = cfg
     app.state.db = database
@@ -203,22 +252,7 @@ def create_app(
 
     @app.post("/api/tms/sync")
     def sync_tms_ndrs(body: SyncRequest) -> Dict[str, Any]:
-        client = factory(None)
-        ingested = 0
-        started = 0
-        for ndr in client.iter_ndrs(status=body.status, per_page=50, max_pages=body.max_pages):
-            existed = database.get_shipment(ndr["awb"]) is not None
-            shipment = database.upsert_shipment(ndr)
-            ingested += 1
-            if not existed:
-                database.add_timeline_event(
-                    shipment["awb"], "NDR_INGESTED", {"source": "tms_poll", "ndr_id": ndr.get("ndr_id")}, actor="system"
-                )
-            if not database.get_conversation_by_awb(shipment["awb"]):
-                conv_id = f"conv_{uuid.uuid4().hex[:12]}"
-                agent.start_conversation(conv_id, shipment)
-                started += 1
-        return {"ingested": ingested, "conversations_started": started}
+        return _run_tms_sync(status=body.status, max_pages=body.max_pages, source="tms_poll")
 
     @app.post("/api/webhooks/tms")
     def receive_tms_webhook(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -242,7 +276,7 @@ def create_app(
     @app.get("/api/brands")
     def get_brands() -> Dict[str, Any]:
         return {"brands": list_brand_configs()}
-    
+
     @app.put("/api/brands/{brand_name}")
     def edit_brand_config(brand_name: str, patch: Dict[str, Any]) -> Dict[str, Any]:
         return {"brand": update_brand_config(brand_name, patch)}
@@ -258,7 +292,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc))
         except RuntimeError as exc:
             raise HTTPException(status_code=502, detail=str(exc))
-        
+
     @app.get("/api/shipments")
     def list_shipments(
         status: Optional[str] = Query(default=None),
